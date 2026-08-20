@@ -17,6 +17,7 @@ public class ManagementPolicy : ObservableRecipient
     private bool _disableDebugMenu = false;
     private bool _allowExitManagement = true;
     private bool _disableEasterEggs = false;
+    private bool _enforceComponentLayouts = false;
 
     public bool DisableProfileClassPlanEditing
     {
@@ -70,5 +71,11 @@ public class ManagementPolicy : ObservableRecipient
     {
         get => _disableEasterEggs;
         set => SetProperty(ref _disableEasterEggs, value);
+    }
+
+    public bool EnforceComponentLayouts
+    {
+        get => _enforceComponentLayouts;
+        set => SetProperty(ref _enforceComponentLayouts, value);
     }
 }

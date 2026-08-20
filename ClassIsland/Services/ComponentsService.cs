@@ -1,12 +1,15 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
+using Avalonia.Threading;
 using ClassIsland.Core;
 using ClassIsland.Core.Abstractions.Controls;
 using ClassIsland.Core.Abstractions.Services;
@@ -29,6 +32,11 @@ public class ComponentsService : ObservableRecipient, IComponentsService
 
     private ComponentProfile _currentComponents = new();
     private IReadOnlyList<string> _componentConfigs = new List<string>();
+    private readonly SemaphoreSlim _managementConfigLock = new(1, 1);
+    private readonly NotifyCollectionChangedEventHandler _localCollectionChangedHandler;
+    private readonly PropertyChangedEventHandler _localPropertyChangedHandler;
+    private readonly HashSet<INotifyCollectionChanged> _localCollectionSources = [];
+    private readonly HashSet<INotifyPropertyChanged> _localPropertySources = [];
 
     public static ComponentProfile DefaultComponentProfile { get; } = new()
     {
@@ -68,6 +76,8 @@ public class ComponentsService : ObservableRecipient, IComponentsService
         SettingsService = settingsService;
         Logger = logger;
         ManagementService = managementService;
+        _localCollectionChangedHandler = LocalCollectionOnCollectionChanged;
+        _localPropertyChangedHandler = LocalPropertyOnPropertyChanged;
         SettingsService.Settings.PropertyChanged += SettingsOnPropertyChanged;
 
         if (!Directory.Exists(ComponentSettingsPath))
@@ -76,67 +86,256 @@ public class ComponentsService : ObservableRecipient, IComponentsService
         }
 
         RefreshConfigs();
-        LoadConfig();
+        LoadLocalConfig();
         RefreshConfigs();
     }
 
     private void SettingsOnPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName != nameof(SettingsService.Settings.CurrentComponentConfig))
+        if (e.PropertyName != nameof(SettingsService.Settings.CurrentComponentConfig) || IsManagementMode)
             return;
+
         SaveConfig();
-        LoadConfig();
+        LoadLocalConfig();
     }
 
     public async Task LoadManagementConfig()
     {
-        if (!ManagementService.IsManagementEnabled || ManagementService.Connection == null)
+        await _managementConfigLock.WaitAsync();
+        try
+        {
+            if (!ManagementService.IsManagementEnabled || !ManagementService.Policy.EnforceComponentLayouts)
+            {
+                if (IsManagementMode)
+                {
+                    await ActivateOnUiThreadAsync(LoadSelectedLocalConfig(), false);
+                }
+                return;
+            }
+
+            ComponentProfile? profile = null;
+
+            if (ManagementService.Connection != null && ManagementService.Manifest.ComponentsSource
+                    .IsNewerAndNotNull(ManagementService.Versions.ComponentsVersion))
+            {
+                try
+                {
+                    profile = await ManagementService.Connection.SaveJsonAsync<ComponentProfile>(
+                        ManagementService.Manifest.ComponentsSource.Value!,
+                        Management.ManagementService.ManagementComponentsPath);
+                    ManagementService.Versions.ComponentsVersion = ManagementService.Manifest.ComponentsSource.Version;
+                    ManagementService.SaveSettings();
+                }
+                catch (Exception e)
+                {
+                    Logger.LogError(e, "无法从集控拉取组件配置");
+                }
+            }
+
+            if (profile == null && File.Exists(Management.ManagementService.ManagementComponentsPath))
+            {
+                try
+                {
+                    profile = ConfigureFileHelper.LoadConfigUnWrapped<ComponentProfile>(
+                        Management.ManagementService.ManagementComponentsPath);
+                }
+                catch (Exception e)
+                {
+                    Logger.LogError(e, "无法读取集控组件缓存，将使用安全默认布局");
+                }
+            }
+
+            if (profile == null)
+            {
+                Logger.LogError("集控要求使用组件布局，但没有可用的远端配置或缓存。");
+                profile = ConfigureFileHelper.CopyObject(DefaultComponentProfile);
+            }
+
+            await ActivateOnUiThreadAsync(profile, true);
+        }
+        finally
+        {
+            _managementConfigLock.Release();
+        }
+    }
+
+    private ComponentProfile LoadSelectedLocalConfig()
+    {
+        if (!File.Exists(SelectedConfigFullPath))
+        {
+            return ConfigureFileHelper.CopyObject(DefaultComponentProfile);
+        }
+
+        return ConfigureFileHelper.LoadConfig<ComponentProfile>(SelectedConfigFullPath);
+    }
+
+    private void LoadLocalConfig()
+    {
+        var configPathExists = File.Exists(SelectedConfigFullPath);
+        ActivateConfig(LoadSelectedLocalConfig(), false);
+        if (!configPathExists)
+        {
+            SaveConfig();
+        }
+    }
+
+    private async Task ActivateOnUiThreadAsync(ComponentProfile profile, bool isManagementMode)
+    {
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            ActivateConfig(profile, isManagementMode);
+            return;
+        }
+
+        await Dispatcher.UIThread.InvokeAsync(() => ActivateConfig(profile, isManagementMode));
+    }
+
+    private void ActivateConfig(ComponentProfile profile, bool isManagementMode)
+    {
+        DetachLocalSources();
+        IsManagementMode = isManagementMode;
+        if (isManagementMode)
+        {
+            CloseEditModeOnUiThread();
+        }
+        CurrentConfigName = SettingsService.Settings.CurrentComponentConfig;
+        CurrentComponents = profile;
+        InitializeComponents();
+
+        if (!IsManagementMode)
+        {
+            AttachLocalSources(CurrentComponents);
+        }
+    }
+
+    private void AttachLocalSources(ComponentProfile profile)
+    {
+        SubscribePropertySource(profile);
+        SubscribeCollectionSource(profile.Lines);
+        foreach (var line in profile.Lines)
+        {
+            AttachLineSources(line);
+        }
+    }
+
+    private void AttachLineSources(MainWindowLineSettings line)
+    {
+        SubscribePropertySource(line);
+        SubscribeCollectionSource(line.Children);
+        foreach (var component in line.Children)
+        {
+            AttachComponentSources(component);
+        }
+    }
+
+    private void AttachComponentSources(ComponentSettings component)
+    {
+        SubscribePropertySource(component);
+        if (component.Settings is INotifyPropertyChanged settings)
+        {
+            SubscribePropertySource(settings);
+        }
+
+        if (component.Children is not { } children)
         {
             return;
         }
-        
-        IsManagementMode = true;
-        try
+
+        SubscribeCollectionSource(children);
+        foreach (var child in children)
         {
-            if (!ManagementService.Manifest.ComponentsSource.IsNewerAndNotNull(ManagementService.Versions
-                    .ComponentsVersion))
-            {
-                return;
-            }
-            CurrentComponents = await ManagementService.Connection
-                .SaveJsonAsync<ComponentProfile>(ManagementService.Manifest.ComponentsSource.Value!,
-                    Management.ManagementService.ManagementComponentsPath);
-            ManagementService.Versions.ComponentsVersion = ManagementService.Manifest.ComponentsSource.Version;
+            AttachComponentSources(child);
         }
-        catch (Exception e)
-        {
-            Logger.LogError(e, "无法从集控拉取组件配置");
-            CurrentComponents =
-                ConfigureFileHelper.LoadConfig<ComponentProfile>(Management.ManagementService
-                    .ManagementComponentsPath);
-        }
-        LoadConfig();
-    
     }
 
-    private void LoadConfig()
+    private void SubscribeCollectionSource(INotifyCollectionChanged source)
     {
-        if (!IsManagementMode)
+        if (_localCollectionSources.Add(source))
         {
-            if (!File.Exists(SelectedConfigFullPath))
+            source.CollectionChanged += _localCollectionChangedHandler;
+        }
+    }
+
+    private void SubscribePropertySource(INotifyPropertyChanged source)
+    {
+        if (_localPropertySources.Add(source))
+        {
+            source.PropertyChanged += _localPropertyChangedHandler;
+        }
+    }
+
+    private void CloseEditModeOnUiThread()
+    {
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(CloseEditModeOnUiThread);
+            return;
+        }
+
+        if (AppBase.Current.MainWindow is MainWindow mainWindow && mainWindow.ViewModel.IsEditMode)
+        {
+            mainWindow.ViewModel.IsEditMode = false;
+        }
+    }
+
+    private void DetachLocalSources()
+    {
+        foreach (var source in _localCollectionSources)
+        {
+            source.CollectionChanged -= _localCollectionChangedHandler;
+        }
+        _localCollectionSources.Clear();
+
+        foreach (var source in _localPropertySources)
+        {
+            source.PropertyChanged -= _localPropertyChangedHandler;
+        }
+        _localPropertySources.Clear();
+    }
+
+    private void LocalCollectionOnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (e.Action == NotifyCollectionChangedAction.Reset)
+        {
+            DetachLocalSources();
+            AttachLocalSources(CurrentComponents);
+        }
+        else
+        {
+            if (e.NewItems == null)
             {
-                CurrentComponents = ConfigureFileHelper.CopyObject(DefaultComponentProfile);
                 SaveConfig();
+                return;
             }
-            else
+
+            foreach (var item in e.NewItems)
             {
-                CurrentComponents = ConfigureFileHelper.LoadConfig<ComponentProfile>(SelectedConfigFullPath);
+                switch (item)
+                {
+                    case MainWindowLineSettings line:
+                        AttachLineSources(line);
+                        break;
+                    case ComponentSettings component:
+                        AttachComponentSources(component);
+                        break;
+                }
             }
         }
-        
-        CurrentConfigName = SettingsService.Settings.CurrentComponentConfig;
-        CurrentComponents.Lines.CollectionChanged += (s, e) => ConfigureFileHelper.SaveConfig(CurrentConfigFullPath, CurrentComponents);
+        SaveConfig();
+    }
 
+    private void LocalPropertyOnPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (sender is ComponentSettings && e.PropertyName == nameof(ComponentSettings.Settings))
+        {
+            DetachLocalSources();
+            AttachLocalSources(CurrentComponents);
+        }
+        SaveConfig();
+    }
+
+    private void InitializeComponents()
+    {
         var migrated = false;
         foreach (var i in CurrentComponents.Lines.SelectMany(x => x.Children))
         {
@@ -146,7 +345,7 @@ public class ComponentsService : ObservableRecipient, IComponentsService
                     LoadComponentSettings(i, i.AssociatedComponentInfo.ComponentType.BaseType!);
                 continue;
             }
-            
+
             Logger.LogInformation("迁移组件 {} -> {}", i.Id, targetGuid);
             i.IsMigrated = true;
             i.MigrationSource = new Guid(i.Id);
@@ -162,6 +361,11 @@ public class ComponentsService : ObservableRecipient, IComponentsService
 
     public void SaveConfig()
     {
+        if (IsManagementMode)
+        {
+            return;
+        }
+
         ConfigureFileHelper.SaveConfig(CurrentConfigFullPath, CurrentComponents);
     }
 
@@ -181,8 +385,18 @@ public class ComponentsService : ObservableRecipient, IComponentsService
         ComponentConfigs = Directory.GetFiles(ComponentSettingsPath, "*.json").Select(Path.GetFileNameWithoutExtension).SkipWhile(x => x is null).ToList()!;
     }
 
-    public bool IsManagementMode { get; set; } = false;
+    private bool _isManagementMode;
 
+    public bool IsManagementMode
+    {
+        get => _isManagementMode;
+        private set
+        {
+            if (value == _isManagementMode) return;
+            _isManagementMode = value;
+            OnPropertyChanged();
+        }
+    }
 
     public ComponentProfile CurrentComponents
     {
@@ -210,7 +424,6 @@ public class ComponentsService : ObservableRecipient, IComponentsService
             return null;
         }
 
-
         var baseType = type.BaseType;
         var migrated = settings.IsMigrated && !isSettings;
         if (migrated)
@@ -223,7 +436,7 @@ public class ComponentsService : ObservableRecipient, IComponentsService
                 component.SettingsInternal = componentSettings;
             }
             component.OnMigrated(settings.MigrationSource, settings.Settings);
-        } 
+        }
         if (baseType?.GetGenericArguments().Length > 0 && !migrated)
         {
             var componentSettings = LoadComponentSettings(settings, baseType);

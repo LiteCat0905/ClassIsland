@@ -1356,7 +1356,7 @@ public partial class MainWindow : Window, ITopmostEffectPlayer
 
     private async void EnterEditMode()
     {
-        if (ViewModel.IsEditMode || !await ManagementService.AuthorizeByLevel(ManagementService.CredentialConfig.EditSettingsAuthorizeLevel))
+        if (ComponentsService.IsManagementMode || ViewModel.IsEditMode || !await ManagementService.AuthorizeByLevel(ManagementService.CredentialConfig.EditSettingsAuthorizeLevel))
         {
             return;
         }
@@ -1537,6 +1537,11 @@ public partial class MainWindow : Window, ITopmostEffectPlayer
     [RelayCommand]
     public void ShowComponentSettings(ComponentSettings? component)
     {
+        if (ComponentsService.IsManagementMode)
+        {
+            return;
+        }
+
         ViewModel.EditModeView?.ShowComponentSettings();
     }
 
@@ -1568,7 +1573,7 @@ public partial class MainWindow : Window, ITopmostEffectPlayer
     
     private void ToggleButtonIsMainLine_OnIsCheckedChanged(object? sender, RoutedEventArgs e)
     {
-        if (sender is not ToggleButton button)
+        if (ComponentsService.IsManagementMode || sender is not ToggleButton button)
         {
             return;
         }
@@ -1589,6 +1594,11 @@ public partial class MainWindow : Window, ITopmostEffectPlayer
 
     private void ToggleButtonIsNotificationEnabled_OnIsCheckedChanged(object? sender, RoutedEventArgs e)
     {
+        if (ComponentsService.IsManagementMode)
+        {
+            return;
+        }
+
         if (!ComponentsService.CurrentComponents.Lines.Any(x => x.IsNotificationEnabled))
         {
             this.ShowWarningToast("您已经禁用了所有主界面行的提醒显示功能。如果没有插件注册其它提醒消费者，提醒将不会显示，也不会播放提醒音效、特效和语音。");
@@ -1598,7 +1608,7 @@ public partial class MainWindow : Window, ITopmostEffectPlayer
     [RelayCommand]
     private void RemoveMainWindowLine(MainWindowLineSettings? settings)
     {
-        if (settings == null)
+        if (ComponentsService.IsManagementMode || settings == null)
         {
             return;
         }
@@ -1614,23 +1624,37 @@ public partial class MainWindow : Window, ITopmostEffectPlayer
     [RelayCommand]
     private void OpenMainWindowLineSettings(MainWindowLineSettings? settings)
     {
-        if (settings != null) ViewModel.EditModeView?.OpenMainWindowLineSettings(settings);
+        if (!ComponentsService.IsManagementMode && settings != null)
+        {
+            ViewModel.EditModeView?.OpenMainWindowLineSettings(settings);
+        }
     }
-    
+
     private void ButtonNewMainWindowLine_OnClick(object? sender, RoutedEventArgs e)
     {
+        if (ComponentsService.IsManagementMode)
+        {
+            return;
+        }
+
         ComponentsService.CurrentComponents.Lines.Add(new MainWindowLineSettings());
         TutorialService.PushToNextSentenceByTag("classisland.mainwindow.editMode.mainWindowLine.create");
     }
     
     private void ButtonManageComponentLayouts_OnClick(object? sender, RoutedEventArgs e)
     {
-        ViewModel.EditModeView?.OpenComponentLayoutsManagerDrawer();
+        if (!ComponentsService.IsManagementMode)
+        {
+            ViewModel.EditModeView?.OpenComponentLayoutsManagerDrawer();
+        }
     }
-    
+
     private void EditableComponentsListBox_OnRequestAddComponent(object? sender, RequestAddComponentEventArgs e)
     {
-        ViewModel.EditModeView?.OpenComponentsLibDrawer(e.ComponentList);
+        if (!ComponentsService.IsManagementMode)
+        {
+            ViewModel.EditModeView?.OpenComponentsLibDrawer(e.ComponentList);
+        }
     }
 
     [RelayCommand]

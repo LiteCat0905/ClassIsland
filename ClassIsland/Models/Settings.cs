@@ -74,8 +74,11 @@ public class Settings : ObservableRecipient, ILessonControlSettings, INotificati
     private string _selectedChannel = "https://install.appcenter.ms/api/v0.1/apps/hellowrc/classisland/distribution_groups/public";
     private DateTime _lastCheckUpdateTime = DateTime.MinValue;
     private UpdateStatus _lastUpdateStatus = UpdateStatus.UpToDate;
-    private int _updateMode = 3;
+    private int _updateMode = 0;
     private bool _autoInstallUpdateNextStartup = true;
+    private string _updateSourceUrl = "";
+    private string _lastUpdateSourceUrl = "";
+    private bool _updateSourceMigrationCompleted = false;
     private bool _isDebugOptionsEnabled = false;
     private Color _selectedPlatte = Colors.DodgerBlue;
     private int _selectedPlatteIndex = 0;
@@ -1677,6 +1680,39 @@ public class Settings : ObservableRecipient, ILessonControlSettings, INotificati
         {
             if (value == _updateMode) return;
             _updateMode = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public string UpdateSourceUrl
+    {
+        get => _updateSourceUrl;
+        set
+        {
+            if (value == _updateSourceUrl) return;
+            _updateSourceUrl = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public string LastUpdateSourceUrl
+    {
+        get => _lastUpdateSourceUrl;
+        set
+        {
+            if (value == _lastUpdateSourceUrl) return;
+            _lastUpdateSourceUrl = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public bool UpdateSourceMigrationCompleted
+    {
+        get => _updateSourceMigrationCompleted;
+        set
+        {
+            if (value == _updateSourceMigrationCompleted) return;
+            _updateSourceMigrationCompleted = value;
             OnPropertyChanged();
         }
     }

@@ -20,6 +20,8 @@ Cyrene_MSP（Cyrene Management Server Protocol） 是 ClassIsland 集控服务�
 ## 目录
 
 - [命令流](command_flow.md)
+- [NaviaLine 私有更新渠道配置指南](navialine-updates.md)
+- [Serverless 与组件布局配置指南](serverless-components.md)
 
 ## 对等端识别
 

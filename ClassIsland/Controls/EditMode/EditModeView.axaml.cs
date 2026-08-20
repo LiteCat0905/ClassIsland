@@ -127,6 +127,11 @@ public partial class EditModeView : UserControl
 
     public void OpenComponentsLibDrawer(IList<ComponentSettings>? target = null)
     {
+        if (ViewModel.ComponentsService.IsManagementMode)
+        {
+            return;
+        }
+
         OpenDrawer("ComponentsDrawer", "组件库");
         ViewModel.TargetComponentsList = target;
         // 重载组件库列表项目，修复切换视图后无法拖拽的问题。
@@ -185,7 +190,12 @@ public partial class EditModeView : UserControl
 
     public void ShowComponentSettings()
     {
-        OpenDrawerCore(this.FindResource("ComponentSettingsDrawer"), 
+        if (ViewModel.ComponentsService.IsManagementMode)
+        {
+            return;
+        }
+
+        OpenDrawerCore(this.FindResource("ComponentSettingsDrawer"),
             this.FindResource("ComponentSettingsDrawerTitle"));
         UpdateComponentSettingsTabIndex();
         ViewModel.TutorialService.PushToNextSentenceByTag("classisland.mainwindow.editMode.componentSettings.open");
@@ -193,7 +203,7 @@ public partial class EditModeView : UserControl
     
     public void OpenChildComponents(ComponentSettings? settings, IReadOnlyList<ComponentSettings> stack, Point pos)
     {
-        if (settings == null)
+        if (ViewModel.ComponentsService.IsManagementMode || settings == null)
         {
             return;
         }
@@ -216,7 +226,7 @@ public partial class EditModeView : UserControl
     
     private void ButtonOpenRulesetForComponent_OnClick(object? sender, RoutedEventArgs e)
     {
-        if (this.FindResource("RulesetControl") is not RulesetControl control ||
+        if (ViewModel.ComponentsService.IsManagementMode || this.FindResource("RulesetControl") is not RulesetControl control ||
             ViewModel.MainViewModel.SelectedComponentSettings == null) 
             return;
         control.Ruleset = ViewModel.MainViewModel.SelectedComponentSettings.HidingRules;
@@ -227,7 +237,7 @@ public partial class EditModeView : UserControl
     }
     private void ButtonOpenRulesetForMainWindowLine_OnClick(object? sender, RoutedEventArgs e)
     {
-        if (this.FindResource("RulesetControl") is not RulesetControl control ||
+        if (ViewModel.ComponentsService.IsManagementMode || this.FindResource("RulesetControl") is not RulesetControl control ||
             ViewModel.SelectedMainWindowLineSettings == null) 
             return;
         control.Ruleset = ViewModel.SelectedMainWindowLineSettings.HidingRules;
@@ -250,6 +260,11 @@ public partial class EditModeView : UserControl
 
     public void OpenMainWindowLineSettings(MainWindowLineSettings settings)
     {
+        if (ViewModel.ComponentsService.IsManagementMode)
+        {
+            return;
+        }
+
         ViewModel.SelectedMainWindowLineSettings = settings;
         OpenDrawerCore(this.FindResource("MainWindowLineSettingsDrawer"), this.FindResource("MainWindowLineSettingsDrawerTitle"));
     }
@@ -257,12 +272,22 @@ public partial class EditModeView : UserControl
     [RelayCommand]
     private void ComponentLayoutSelectionRadioButtonToggled(string name)
     {
+        if (ViewModel.ComponentsService.IsManagementMode)
+        {
+            return;
+        }
+
         ViewModel.SettingsService.Settings.CurrentComponentConfig = name;
         ClearSelectedComponents();
     }
 
     private void ButtonOpenComponentLayoutsFolder_OnClick(object? sender, RoutedEventArgs e)
     {
+        if (ViewModel.ComponentsService.IsManagementMode)
+        {
+            return;
+        }
+
         Process.Start(new ProcessStartInfo()
         {
             FileName = Path.GetFullPath(ClassIsland.Services.ComponentsService.ComponentSettingsPath),
@@ -272,6 +297,11 @@ public partial class EditModeView : UserControl
 
     private async void ButtonCreateComponentLayout_OnClick(object? sender, RoutedEventArgs e)
     {
+        if (ViewModel.ComponentsService.IsManagementMode)
+        {
+            return;
+        }
+
         ViewModel.CreateProfileName = "";
 
         var textBox = new TextBox()
@@ -307,11 +337,21 @@ public partial class EditModeView : UserControl
 
     private void ButtonRefreshComponentLayouts_OnClick(object? sender, RoutedEventArgs e)
     {
+        if (ViewModel.ComponentsService.IsManagementMode)
+        {
+            return;
+        }
+
         ViewModel.ComponentsService.RefreshConfigs();
     }
 
     public void OpenComponentLayoutsManagerDrawer()
     {
+        if (ViewModel.ComponentsService.IsManagementMode)
+        {
+            return;
+        }
+
         ViewModel.SecondaryDrawerTitle = this.FindResource("ComponentLayoutsManagerDrawerTitle");
         ViewModel.SecondaryDrawerContent = this.FindResource("ComponentLayoutsManagerDrawer");
         ViewModel.SecondaryDrawerState = VerticalDrawerOpenState.Opened;
@@ -320,6 +360,11 @@ public partial class EditModeView : UserControl
     [RelayCommand]
     private async Task DeleteComponentLayout(string name)
     {
+        if (ViewModel.ComponentsService.IsManagementMode)
+        {
+            return;
+        }
+
         var path = Path.Combine(Services.ComponentsService.ComponentSettingsPath, $"{name}.json");
         if (name == ViewModel.SettingsService.Settings.CurrentComponentConfig)
         {
@@ -351,6 +396,11 @@ public partial class EditModeView : UserControl
     [RelayCommand]
     private async Task RenameComponentLayout(string name)
     {
+        if (ViewModel.ComponentsService.IsManagementMode)
+        {
+            return;
+        }
+
         var textBox = new TextBox()
         {
             Text = name
@@ -398,6 +448,11 @@ public partial class EditModeView : UserControl
     [RelayCommand]
     private void DuplicateComponentLayout(string name)
     {
+        if (ViewModel.ComponentsService.IsManagementMode)
+        {
+            return;
+        }
+
         var raw = Path.Combine(Services.ComponentsService.ComponentSettingsPath, $"{name}.json");
         var d = name + " - 副本.json";
         var d1 = Path.Combine(Services.ComponentsService.ComponentSettingsPath, $"{d}");
@@ -407,7 +462,7 @@ public partial class EditModeView : UserControl
 
     private void ButtonAddComponentToTargetList_OnClick(object? sender, RoutedEventArgs e)
     {
-        if (ViewModel.SelectedComponentInfo == null)
+        if (ViewModel.ComponentsService.IsManagementMode || ViewModel.SelectedComponentInfo == null)
             return;
         var componentSettings = new ComponentSettings()
         {

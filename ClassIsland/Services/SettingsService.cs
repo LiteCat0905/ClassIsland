@@ -109,6 +109,7 @@ public class SettingsService(ILogger<SettingsService> Logger, IManagementService
             MigrateSettings(out requiresRestarting);
         }
 
+        MigrateUpdateSourceSettings();
         Settings.LastAppVersion = Assembly.GetExecutingAssembly().GetName().Version!;
 
         if (requiresRestarting)
@@ -131,6 +132,22 @@ public class SettingsService(ILogger<SettingsService> Logger, IManagementService
     }
 
 #pragma warning disable CS0612 // 类型或成员已过时
+    private void MigrateUpdateSourceSettings()
+    {
+        if (Settings.UpdateSourceMigrationCompleted)
+        {
+            return;
+        }
+
+        Settings.UpdateMode = 0;
+        Settings.UpdateSourceUrl = "";
+        Settings.LastUpdateSourceUrl = "__official-source-disabled__";
+        Settings.SelectedUpdateChannelV3 = Guid.Empty;
+        Settings.UpdateSourceMigrationCompleted = true;
+        SaveSettings("初始化 NaviaLine 私有更新源设置。");
+        Logger.LogInformation("已禁用旧版官方更新源，请配置 NaviaLine 私有 PDC 地址后再启用自动更新。");
+    }
+
     private void MigrateSettings(out bool requiresRestarting)
     {
         requiresRestarting = false;

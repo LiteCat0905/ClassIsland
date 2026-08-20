@@ -14,6 +14,8 @@ using Avalonia.Xaml.Interactions.DragAndDrop;
 using ClassIsland.Core.Attributes;
 using ClassIsland.Core.Models.Components;
 using ClassIsland.Core.Services.Registry;
+using ClassIsland.Core.Abstractions.Services;
+using ClassIsland.Shared;
 using ClassIsland.Shared.Helpers;
 using CommunityToolkit.Mvvm.Input;
 
@@ -112,7 +114,7 @@ public partial class EditableComponentsListBox : ListBox
     [RelayCommand]
     private void OpenChildComponents(ComponentSettings? componentSettings)
     {
-        if (componentSettings == null
+        if (IAppHost.GetService<IComponentsService>().IsManagementMode || componentSettings == null
             || ItemsSource is not IList<ComponentSettings> components)
         {
             return;
@@ -145,7 +147,7 @@ public partial class EditableComponentsListBox : ListBox
     [RelayCommand]
     private void DeleteComponent(ComponentSettings? componentSettings)
     {
-        if (componentSettings == null
+        if (IAppHost.GetService<IComponentsService>().IsManagementMode || componentSettings == null
             || ItemsSource is not IList<ComponentSettings> components)
         {
             return;
@@ -164,7 +166,7 @@ public partial class EditableComponentsListBox : ListBox
     [RelayCommand]
     private void CreateContainerComponent(ComponentInfo container)
     {
-        if (SelectedItem is not ComponentSettings selected)
+        if (IAppHost.GetService<IComponentsService>().IsManagementMode || SelectedItem is not ComponentSettings selected)
         {
             return;
         }
@@ -200,7 +202,7 @@ public partial class EditableComponentsListBox : ListBox
     [RelayCommand]
     private void DuplicateComponent(ComponentSettings settings)
     {
-        if (ItemsSource is not IList<ComponentSettings> list)
+        if (IAppHost.GetService<IComponentsService>().IsManagementMode || ItemsSource is not IList<ComponentSettings> list)
         {
             return;
         }
@@ -219,7 +221,7 @@ public partial class EditableComponentsListBox : ListBox
     [RelayCommand]
     private void InvokeRequestAddComponent()
     {
-        if (ItemsSource is not IList<ComponentSettings> list)
+        if (IAppHost.GetService<IComponentsService>().IsManagementMode || ItemsSource is not IList<ComponentSettings> list)
         {
             return;
         }

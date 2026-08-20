@@ -50,6 +50,8 @@ namespace ClassIsland.Services.AppUpdating;
 
 public class UpdateService : IHostedService, INotifyPropertyChanged
 {
+    private const bool UpdatesDisabled = true;
+
     private UpdateWorkingStatus _currentWorkingStatus = UpdateWorkingStatus.Idle;
     public IDownload? Downloader;
     private bool _isCanceled = false;
@@ -57,8 +59,6 @@ public class UpdateService : IHostedService, INotifyPropertyChanged
     private TimeSpan _downloadEtcSeconds = TimeSpan.Zero;
     private DistributionInfoClient _distributionInfo;
     private string _currentWorkingMessage = "";
-
-    private const string PhainonRootUrl = "https://distribution.classisland.tech";
 
     internal static string UpdateCachePath { get; } = Path.Combine(CommonDirectories.AppCacheFolderPath, "Update");
 
@@ -125,9 +125,54 @@ public class UpdateService : IHostedService, INotifyPropertyChanged
 
     private string MetadataPublisherPublicKey { get; }
 
+    public string UpdateSourceUrl => Settings.UpdateSourceUrl;
+
+    public bool IsUpdateSourceConfigured =>
+        Uri.TryCreate(Settings.UpdateSourceUrl, UriKind.Absolute, out var uri) &&
+        uri.Scheme == Uri.UriSchemeHttps &&
+        uri.UserInfo.Length == 0;
+
+    private bool IsUpdateTrustRootConfigured =>
+        (AppBase.Current.IsDevelopmentBuild && !string.IsNullOrWhiteSpace(Settings.DebugPublicKeyOverride)) ||
+        (!string.IsNullOrWhiteSpace(MetadataPublisherPublicKey) &&
+         !MetadataPublisherPublicKey.Contains("85D43BBAD1FDED64344251967FC45AA8E969D260", StringComparison.OrdinalIgnoreCase));
+
     public event EventHandler? UpdateInfoUpdated;
     
-    private WebRequestHelper RequestHelper { get; }
+    private WebRequestHelper RequestHelper { get; set; }
+
+    private Uri? GetConfiguredUpdateSource()
+    {
+        if (AppBase.Current.IsDevelopmentBuild &&
+            Uri.TryCreate(Settings.DebugPhainonRootUrlOverride, UriKind.Absolute, out var debugUri))
+        {
+            return debugUri;
+        }
+
+        return IsUpdateSourceConfigured
+            ? new Uri(Settings.UpdateSourceUrl, UriKind.Absolute)
+            : null;
+    }
+
+    private void SettingsOnPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(Settings.UpdateSourceUrl))
+        {
+            return;
+        }
+
+        _downloadCancellationTokenSource?.Cancel();
+        ClearSourceBoundCache();
+        RequestHelper = new WebRequestHelper(GetConfiguredUpdateSource(), true);
+        DistributionInfo = new DistributionInfoClient();
+        DistributionMetadata = new DistributionMetadata();
+        Settings.LastUpdateSourceUrl = Settings.UpdateSourceUrl;
+        Settings.LastUpdateStatus = UpdateStatus.UpToDate;
+        NetworkErrorException = null;
+        DeployErrorException = null;
+        SettingsService.SaveSettings("更新源已变更。");
+        UpdateInfoUpdated?.Invoke(this, EventArgs.Empty);
+    }
 
     public int DownloadingCountTotal
     {
@@ -162,13 +207,48 @@ public class UpdateService : IHostedService, INotifyPropertyChanged
         var keyStream = AssetLoader.Open(new Uri("avares://ClassIsland/Assets/TrustedPublicKeys/ClassIsland.MetadataPublisher.asc", UriKind.RelativeOrAbsolute));
         MetadataPublisherPublicKey = new StreamReader(keyStream).ReadToEnd();
 
-        RequestHelper = new WebRequestHelper(AppBase.Current.IsDevelopmentBuild 
-                                             && !string.IsNullOrWhiteSpace(Settings.DebugPhainonRootUrlOverride) 
-                                             && Uri.TryCreate(Settings.DebugPhainonRootUrlOverride, UriKind.Absolute, out var u1)
-            ? u1
-            : new Uri(PhainonRootUrl), true);
-        _distributionInfo = ConfigureFileHelper.LoadConfig<DistributionInfoClient>(UpdateDistributionInfoPath);
-        DistributionMetadata = ConfigureFileHelper.LoadConfig<DistributionMetadata>(UpdateDistributionMetadataPath);
+        Settings.PropertyChanged += SettingsOnPropertyChanged;
+        RequestHelper = new WebRequestHelper(GetConfiguredUpdateSource(), true);
+        if (!string.Equals(Settings.LastUpdateSourceUrl, Settings.UpdateSourceUrl, StringComparison.Ordinal))
+        {
+            ClearSourceBoundCache();
+            Settings.LastUpdateSourceUrl = Settings.UpdateSourceUrl;
+            SettingsService.SaveSettings("更新源已变更。");
+        }
+
+        _distributionInfo = IsUpdateSourceConfigured
+            ? ConfigureFileHelper.LoadConfig<DistributionInfoClient>(UpdateDistributionInfoPath)
+            : new DistributionInfoClient();
+        DistributionMetadata = IsUpdateSourceConfigured
+            ? ConfigureFileHelper.LoadConfig<DistributionMetadata>(UpdateDistributionMetadataPath)
+            : new DistributionMetadata();
+    }
+
+    private static void ClearSourceBoundCache()
+    {
+        foreach (var path in new[]
+                 {
+                     UpdateDistributionInfoPath,
+                     UpdateDistributionMetadataPath,
+                     UpdateTempPath
+                 })
+        {
+            try
+            {
+                if (Directory.Exists(path))
+                {
+                    Directory.Delete(path, true);
+                }
+                else if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+            }
+            catch
+            {
+                // A later update attempt will report any unusable stale state.
+            }
+        }
     }
 
     public bool IsCanceled
@@ -191,6 +271,11 @@ public class UpdateService : IHostedService, INotifyPropertyChanged
 
     public async Task<bool> AppStartup()
     {
+        if (UpdatesDisabled)
+        {
+            return false;
+        }
+
         _ = AppStartupBackground();
         return false;
     }
@@ -254,8 +339,24 @@ public class UpdateService : IHostedService, INotifyPropertyChanged
 
     public async Task CheckUpdateAsync(bool isForce=false, bool isCancel=false)
     {
+        if (UpdatesDisabled)
+        {
+            return;
+        }
+
         if (!AllowedPackageTypes.Contains(AppBase.Current.PackagingType))
         {
+            return;
+        }
+
+        if (!IsUpdateSourceConfigured || RequestHelper.BaseAddress == null || !IsUpdateTrustRootConfigured)
+        {
+            NetworkErrorException = new InvalidOperationException(
+                !IsUpdateSourceConfigured || RequestHelper.BaseAddress == null
+                    ? "未配置有效的 NaviaLine 私有更新源。请配置 HTTPS PDC 地址后重试。"
+                    : "当前构建仍使用官方更新签名根。请在发布构建中替换 NaviaLine.MetadataPublisher.asc 后重试。" );
+            Settings.LastUpdateStatus = UpdateStatus.UpToDate;
+            UpdateInfoUpdated?.Invoke(this, EventArgs.Empty);
             return;
         }
         var transaction = SentrySdk.StartTransaction("Get Update Info", "appUpdating.getMetadata");
@@ -335,9 +436,19 @@ public class UpdateService : IHostedService, INotifyPropertyChanged
 
     public async Task DownloadUpdateAsync()
     {
+        if (UpdatesDisabled)
+        {
+            return;
+        }
+
         IsDownloadingProgressIndeterminate = true;
         if (!AllowedPackageTypes.Contains(AppBase.Current.PackagingType))
         {
+            return;
+        }
+        if (!IsUpdateSourceConfigured || !IsUpdateTrustRootConfigured)
+        {
+            NetworkErrorException = new InvalidOperationException("更新源或 NaviaLine 更新签名根未正确配置。请使用完整的 NaviaLine 发布构建。" );
             return;
         }
         if (Design.IsDesignMode)
@@ -637,9 +748,19 @@ public class UpdateService : IHostedService, INotifyPropertyChanged
 
     public async Task ExtractUpdateAsync()
     {
+        if (UpdatesDisabled)
+        {
+            return;
+        }
+
         DeployErrorException = null;
         if (!AllowedPackageTypes.Contains(AppBase.Current.PackagingType))
         {
+            return;
+        }
+        if (!IsUpdateSourceConfigured || !IsUpdateTrustRootConfigured)
+        {
+            DeployErrorException = new InvalidOperationException("更新源或 NaviaLine 更新签名根未正确配置。请使用完整的 NaviaLine 发布构建。" );
             return;
         }
         CurrentWorkingStatus = UpdateWorkingStatus.ExtractingUpdates;

@@ -72,6 +72,13 @@
                     <ToggleSwitch IsChecked="{Binding ManagementService.Policy.DisableSettingsEditing, Mode=TwoWay}"/>
                 </controls:SettingsExpander.Footer>
             </controls:SettingsExpander>
+            <controls:SettingsExpander IconSource="{ci:FluentIconSource &#xe699;}"
+                                       Header="强制使用远端组件布局"
+                                       Description="启用后，客户端从集控下载组件布局并禁止本地修改。默认关闭，允许各班自行维护本地组件布局。">
+                <controls:SettingsExpander.Footer>
+                    <ToggleSwitch IsChecked="{Binding ManagementService.Policy.EnforceComponentLayouts, Mode=TwoWay}"/>
+                </controls:SettingsExpander.Footer>
+            </controls:SettingsExpander>
             <!-- 禁止自定义启动加载界面 -->
             <controls:SettingsExpander IconSource="{ci:FluentIconSource &#xEea1;}"
                                        Header="禁止自定义启动加载界面"

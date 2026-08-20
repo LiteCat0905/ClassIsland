@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using ClassIsland.Core;
 using ClassIsland.Core.Abstractions.Services;
@@ -72,6 +73,8 @@ public class ManagementService : IManagementService
 
     public ManagementClientPersistConfig Persist { get;}
 
+    private readonly SemaphoreSlim _managementReloadLock = new(1, 1);
+
     private ILogger<ManagementService> Logger { get; }
     public IAuthorizeService AuthorizeService { get; }
 
@@ -128,8 +131,26 @@ public class ManagementService : IManagementService
             }
             case CommandTypes.DataUpdated:
                 Logger.LogInformation("Received DataUpdated command.");
-                _ = ReloadManagementAsync();
+                _ = ReloadManagementAndComponentsAsync();
             break;
+        }
+    }
+
+    private async Task ReloadManagementAndComponentsAsync()
+    {
+        await _managementReloadLock.WaitAsync();
+        try
+        {
+            if (!await ReloadManagementAsync())
+            {
+                return;
+            }
+
+            await IAppHost.GetService<IComponentsService>().LoadManagementConfig();
+        }
+        finally
+        {
+            _managementReloadLock.Release();
         }
     }
 
@@ -158,49 +179,50 @@ public class ManagementService : IManagementService
     public async Task<bool> ReloadManagementAsync()
     {
         Logger.LogInformation("正在重载集控配置");
+
+        // 先应用磁盘缓存。网络刷新失败时也必须继续使用已经成功读取的缓存。
+        Manifest = LoadConfig<ManagementManifest>(ManagementManifestPath);
+        Policy = LoadConfig<ManagementPolicy>(ManagementPolicyPath);
+        CredentialConfig = LoadConfig<ManagementCredentialConfig>(ManagementCredentialsPath);
+        Versions = LoadConfig<ManagementVersions>(ManagementVersionsPath);
+
         if (Connection == null)
         {
             return true;
         }
 
-        //Load old config
-        ManagementManifest oldManifest = Manifest;
-        ManagementPolicy oldPolicy = Policy;
-        ManagementCredentialConfig oldCredential = CredentialConfig;
-        ManagementVersions oldVersions = Versions;
-
         try
         {
-            Manifest = LoadConfig<ManagementManifest>(ManagementManifestPath);
-            Policy = LoadConfig<ManagementPolicy>(ManagementPolicyPath);
-            CredentialConfig = LoadConfig<ManagementCredentialConfig>(ManagementCredentialsPath);
-            Versions = LoadConfig<ManagementVersions>(ManagementVersionsPath);
-            Manifest = await Connection.GetManifest();
-            if (Manifest.CoreVersion.Major != IAppHost.CoreVersion.Major)
+            var manifest = await Connection.GetManifest();
+            if (manifest.CoreVersion.Major != IAppHost.CoreVersion.Major)
             {
                 await CommonTaskDialogs.ShowDialog("集控核心版本不兼容",
-                    $"您正在核心版本主版本号（{IAppHost.CoreVersion}）与集控数据核心版本主版本号（{Manifest.CoreVersion}）不同的 ClassIsland 加入集控，这可能会导致您的数据损坏。请运行兼容贵组织集控服务的 ClassIsland 版本，或者联系您的管理员了解详细信息。");
+                    $"您正在核心版本主版本号（{IAppHost.CoreVersion}）与集控数据核心版本主版本号（{manifest.CoreVersion}）不同的 ClassIsland 加入集控，这可能会导致您的数据损坏。请运行兼容贵组织集控服务的 ClassIsland 版本，或者联系您的管理员了解详细信息。");
                 return false;
             }
+
+            Manifest = manifest;
             SaveConfig(ManagementManifestPath, Manifest);
+
             // 拉取策略
             if (Manifest.PolicySource.IsNewerAndNotNull(Versions.PolicyVersion))
             {
                 Policy = await Connection.SaveJsonAsync<ManagementPolicy>(Manifest.PolicySource.Value!, ManagementPolicyPath);
+                Versions.PolicyVersion = Manifest.PolicySource.Version;
             }
+
             // 拉取凭据
             if (Manifest.CredentialSource.IsNewerAndNotNull(Versions.CredentialVersion))
             {
                 CredentialConfig = await Connection.SaveJsonAsync<ManagementCredentialConfig>(Manifest.CredentialSource.Value!, ManagementCredentialsPath);
+                Versions.CredentialVersion = Manifest.CredentialSource.Version;
             }
+
+            SaveSettings();
         }
         catch (Exception e)
         {
-            Manifest = oldManifest;
-            Policy = oldPolicy;
-            CredentialConfig = oldCredential;
-            Versions = oldVersions;
-            Logger.LogError(e, "拉取集控清单与策略失败");
+            Logger.LogError(e, "拉取集控清单与策略失败，将继续使用磁盘缓存");
         }
 
         return true;
@@ -258,7 +280,7 @@ public class ManagementService : IManagementService
         var w = CopyObject(settings);
         w.IsManagementEnabled = true;
         // 清空旧的配置
-        foreach (var i in new List<string>([ManagementManifestPath, ManagementPolicyPath, ManagementVersionsPath, ProfileService.ManagementClassPlanPath, ProfileService.ManagementSubjectsPath, ProfileService.ManagementTimeLayoutPath, Path.Combine(CommonDirectories.AppRootFolderPath, "./Profiles/_management-profile.json"), ManagementCredentialsPath]).Where(File.Exists))
+        foreach (var i in new List<string>([ManagementManifestPath, ManagementPolicyPath, ManagementVersionsPath, ManagementComponentsPath, ProfileService.ManagementClassPlanPath, ProfileService.ManagementSubjectsPath, ProfileService.ManagementTimeLayoutPath, Path.Combine(CommonDirectories.AppRootFolderPath, "./Profiles/_management-profile.json"), ManagementCredentialsPath]).Where(File.Exists))
         {
             File.Delete(i);
             if (File.Exists(i + ".bak"))

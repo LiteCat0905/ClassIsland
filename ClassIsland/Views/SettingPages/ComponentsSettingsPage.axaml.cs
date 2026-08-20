@@ -39,6 +39,8 @@ public partial class ComponentsSettingsPage : SettingsPageBase
 {
     public ComponentsSettingsViewModel ViewModel { get; } = IAppHost.GetService<ComponentsSettingsViewModel>();
     
+    private bool IsManagementMode => ViewModel.ComponentsService.IsManagementMode;
+
     public ComponentsSettingsPage()
     {
         InitializeComponent();
@@ -47,9 +49,14 @@ public partial class ComponentsSettingsPage : SettingsPageBase
             .ObservableForProperty(x => x.CurrentComponentConfig)
             .Subscribe(_ => ClearSelectedComponents());
     }
-    
+
     private void ButtonRefresh_OnClick(object sender, RoutedEventArgs e)
     {
+        if (IsManagementMode)
+        {
+            return;
+        }
+
         ClearSelectedComponents();
         ViewModel.ComponentsService.RefreshConfigs();
     }
@@ -64,6 +71,11 @@ public partial class ComponentsSettingsPage : SettingsPageBase
 
     private async void ButtonCreateConfig_OnClick(object sender, RoutedEventArgs e)
     {
+        if (IsManagementMode)
+        {
+            return;
+        }
+
         ViewModel.CreateProfileName = "";
 
         var textBox = new TextBox()
@@ -144,6 +156,11 @@ public partial class ComponentsSettingsPage : SettingsPageBase
 
     private void ButtonOpenConfigFolder_OnClick(object sender, RoutedEventArgs e)
     {
+        if (IsManagementMode)
+        {
+            return;
+        }
+
         Process.Start(new ProcessStartInfo()
         {
             FileName = Path.GetFullPath(ClassIsland.Services.ComponentsService.ComponentSettingsPath),
@@ -153,6 +170,11 @@ public partial class ComponentsSettingsPage : SettingsPageBase
     
     private void ButtonRemoveSelectedComponent_OnClick(object sender, RoutedEventArgs e)
     {
+        if (IsManagementMode)
+        {
+            return;
+        }
+
         var remove = ViewModel.SelectedComponentSettings;
         if (remove == null)
             return;
@@ -192,7 +214,7 @@ public partial class ComponentsSettingsPage : SettingsPageBase
     
     private void ButtonOpenRuleset_OnClick(object sender, RoutedEventArgs e)
     {
-        if (this.FindResource("RulesetControl") is not RulesetControl control ||
+        if (IsManagementMode || this.FindResource("RulesetControl") is not RulesetControl control ||
             ViewModel.SelectedComponentSettings == null) 
             return;
         control.Ruleset = ViewModel.SelectedComponentSettings.HidingRules;
@@ -201,7 +223,7 @@ public partial class ComponentsSettingsPage : SettingsPageBase
     
     private void ButtonOpenMainWindowLineRuleset_OnClick(object sender, RoutedEventArgs e)
     {
-        if (this.FindResource("RulesetControl") is not RulesetControl control ||
+        if (IsManagementMode || this.FindResource("RulesetControl") is not RulesetControl control ||
             ViewModel.SelectedMainWindowLineSettings == null) 
             return;
         control.Ruleset = ViewModel.SelectedMainWindowLineSettings.HidingRules;
@@ -210,6 +232,11 @@ public partial class ComponentsSettingsPage : SettingsPageBase
     
     private void ButtonShowChildrenComponents_OnClick(object sender, RoutedEventArgs e)
     {
+        if (IsManagementMode)
+        {
+            return;
+        }
+
         SetCurrentSelectedComponentContainer(ViewModel.SelectedComponentSettings);
     }
 
@@ -251,6 +278,11 @@ public partial class ComponentsSettingsPage : SettingsPageBase
 
     private void ButtonCreateMainWindowLine_OnClick(object? sender, RoutedEventArgs e)
     {
+        if (IsManagementMode)
+        {
+            return;
+        }
+
         var index = ViewModel.SelectedMainWindowLineSettings == null
             ? 0
             : Math.Max(0,
@@ -262,6 +294,11 @@ public partial class ComponentsSettingsPage : SettingsPageBase
 
     private void ButtonRemoveSelectedMainWindowLine_OnClick(object? sender, RoutedEventArgs e)
     {
+        if (IsManagementMode)
+        {
+            return;
+        }
+
         if (ViewModel.ComponentsService.CurrentComponents.Lines.Count <= 1)
         {
             this.ShowWarningToast("至少需要保留 1 个主界面行。");
@@ -274,6 +311,11 @@ public partial class ComponentsSettingsPage : SettingsPageBase
 
     private void ToggleButtonIsNotificationEnabled_OnIsCheckedChanged(object? sender, RoutedEventArgs e)
     {
+        if (IsManagementMode)
+        {
+            return;
+        }
+
         if (!ViewModel.ComponentsService.CurrentComponents.Lines.Any(x => x.IsNotificationEnabled))
         {
             this.ShowWarningToast("您已经禁用了所有主界面行的提醒显示功能。如果没有插件注册其它提醒消费者，提醒将不会显示，也不会播放提醒音效、特效和语音。");
@@ -282,7 +324,7 @@ public partial class ComponentsSettingsPage : SettingsPageBase
 
     private void ToggleButtonIsMainLine_OnIsCheckedChanged(object? sender, RoutedEventArgs e)
     {
-        if (sender is not ToggleButton button)
+        if (IsManagementMode || sender is not ToggleButton button)
         {
             return;
         }
@@ -329,7 +371,7 @@ public partial class ComponentsSettingsPage : SettingsPageBase
 
     private void ButtonNavigateUp_OnClick(object sender, RoutedEventArgs e)
     {
-        if (!ViewModel.ChildrenComponentSettingsNavigationStack.TryPop(out var settings))
+        if (IsManagementMode || !ViewModel.ChildrenComponentSettingsNavigationStack.TryPop(out var settings))
         {
             return;
         }
@@ -358,6 +400,11 @@ public partial class ComponentsSettingsPage : SettingsPageBase
     [RelayCommand]
     private void DuplicateComponent(ComponentSettings settings)
     {
+        if (IsManagementMode)
+        {
+            return;
+        }
+
         var list = GetSelectedComponentSource(settings);
         var index = list.IndexOf(settings);
         if (index == -1)
@@ -382,7 +429,7 @@ public partial class ComponentsSettingsPage : SettingsPageBase
     [RelayCommand]
     private void CreateContainerComponent(ComponentInfo container)
     {
-        if (ViewModel.SelectedComponentSettings == null)
+        if (IsManagementMode || ViewModel.SelectedComponentSettings == null)
         {
             return;
         }
@@ -431,6 +478,11 @@ public partial class ComponentsSettingsPage : SettingsPageBase
     [RelayCommand]
     private void MoveComponentToPreviousLine(ComponentSettings settings)
     {
+        if (IsManagementMode)
+        {
+            return;
+        }
+
         var list = GetSelectedComponentSource(settings);
         if (list == ViewModel.SelectedComponentContainerChildren)
         {
@@ -472,6 +524,11 @@ public partial class ComponentsSettingsPage : SettingsPageBase
     [RelayCommand]
     private void MoveComponentToNextLine(ComponentSettings settings)
     {
+        if (IsManagementMode)
+        {
+            return;
+        }
+
         var list = GetSelectedComponentSource(settings);
         if (list == ViewModel.SelectedComponentContainerChildren)
         {
@@ -513,6 +570,11 @@ public partial class ComponentsSettingsPage : SettingsPageBase
     [RelayCommand]
     private void MoveToCurrentContainerComponent(ComponentSettings settings)
     {
+        if (IsManagementMode)
+        {
+            return;
+        }
+
         var list = GetSelectedComponentSource(settings);
         if (list == ViewModel.SelectedComponentContainerChildren)
         {
@@ -536,7 +598,7 @@ public partial class ComponentsSettingsPage : SettingsPageBase
     [RelayCommand]
     private void MoveComponentsToMainLines(ComponentSettings settings)
     {
-        if (!ViewModel.SelectedComponentContainerChildren.Remove(settings))
+        if (IsManagementMode || !ViewModel.SelectedComponentContainerChildren.Remove(settings))
         {
             return;
         }
@@ -550,6 +612,11 @@ public partial class ComponentsSettingsPage : SettingsPageBase
     [RelayCommand]
     private void AddSelectedComponentToMainLines(ComponentInfo info)
     {
+        if (IsManagementMode)
+        {
+            return;
+        }
+
         var selectedList = ViewModel.SelectedMainWindowLineSettings?.Children ??
                            ViewModel.ComponentsService.CurrentComponents.Lines.FirstOrDefault()?.Children;
         if (selectedList == null)

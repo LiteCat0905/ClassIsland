@@ -43,6 +43,12 @@ public class EditableComponentsListBoxDropHandler : DropHandlerBase
     
     private bool ValidateCore(EditableComponentsListBox listBox, DragEventArgs e, object? sourceContext, object? targetContext, bool execute, ListBoxItem? listBoxItem)
     {
+        if (IAppHost.GetService<IComponentsService>().IsManagementMode)
+        {
+            e.Handled = true;
+            return false;
+        }
+
         e.Handled = true;
         if (sourceContext is ComponentInfo info)
         {

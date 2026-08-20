@@ -64,7 +64,7 @@ namespace ClassIsland.Controls;
 // [ContentProperty("Content")]
 [TemplatePart(Name = "PART_GridWrapper", Type = typeof(Grid))]
 [PseudoClasses(":dock-left", ":dock-right", ":dock-center", ":dock-top", ":dock-bottom",
-    ":faded", ":mask-anim", ":overlay-anim", ":mask-in", ":overlay-in", ":mask-out", ":overlay-out")]
+    ":faded", ":mask-anim", ":mask-covered", ":overlay-anim", ":mask-in", ":overlay-in", ":mask-out", ":overlay-out")]
 public class MainWindowLine : ContentControl, INotificationConsumer
 {
     public static readonly StyledProperty<bool> HideOnRuleProperty = AvaloniaProperty.Register<MainWindowLine, bool>(
@@ -222,6 +222,78 @@ public class MainWindowLine : ContentControl, INotificationConsumer
 
     private NotificationContent? _overlayContent;
 
+    public static readonly DirectProperty<MainWindowLine, double> NotificationMaskProgressProperty =
+        AvaloniaProperty.RegisterDirect<MainWindowLine, double>(nameof(NotificationMaskProgress), o => o.NotificationMaskProgress,
+            (o, v) => o.NotificationMaskProgress = v);
+
+    private double _notificationMaskProgress;
+
+    public double NotificationMaskProgress
+    {
+        get => _notificationMaskProgress;
+        private set => SetAndRaise(NotificationMaskProgressProperty, ref _notificationMaskProgress, value);
+    }
+
+    public static readonly DirectProperty<MainWindowLine, bool> IsNotificationMaskRevealingProperty =
+        AvaloniaProperty.RegisterDirect<MainWindowLine, bool>(nameof(IsNotificationMaskRevealing), o => o.IsNotificationMaskRevealing,
+            (o, v) => o.IsNotificationMaskRevealing = v);
+
+    private bool _isNotificationMaskRevealing;
+
+    public bool IsNotificationMaskRevealing
+    {
+        get => _isNotificationMaskRevealing;
+        private set => SetAndRaise(IsNotificationMaskRevealingProperty, ref _isNotificationMaskRevealing, value);
+    }
+
+    public static readonly DirectProperty<MainWindowLine, bool> IsNotificationMaskVisibleProperty =
+        AvaloniaProperty.RegisterDirect<MainWindowLine, bool>(nameof(IsNotificationMaskVisible), o => o.IsNotificationMaskVisible,
+            (o, v) => o.IsNotificationMaskVisible = v);
+
+    private bool _isNotificationMaskVisible;
+
+    public bool IsNotificationMaskVisible
+    {
+        get => _isNotificationMaskVisible;
+        private set => SetAndRaise(IsNotificationMaskVisibleProperty, ref _isNotificationMaskVisible, value);
+    }
+
+    public static readonly DirectProperty<MainWindowLine, double> NotificationAccentMaskProgressProperty =
+        AvaloniaProperty.RegisterDirect<MainWindowLine, double>(nameof(NotificationAccentMaskProgress),
+            o => o.NotificationAccentMaskProgress, (o, v) => o.NotificationAccentMaskProgress = v);
+
+    private double _notificationAccentMaskProgress;
+
+    public double NotificationAccentMaskProgress
+    {
+        get => _notificationAccentMaskProgress;
+        private set => SetAndRaise(NotificationAccentMaskProgressProperty, ref _notificationAccentMaskProgress, value);
+    }
+
+    public static readonly DirectProperty<MainWindowLine, bool> IsNotificationAccentMaskVisibleProperty =
+        AvaloniaProperty.RegisterDirect<MainWindowLine, bool>(nameof(IsNotificationAccentMaskVisible),
+            o => o.IsNotificationAccentMaskVisible, (o, v) => o.IsNotificationAccentMaskVisible = v);
+
+    private bool _isNotificationAccentMaskVisible;
+
+    public bool IsNotificationAccentMaskVisible
+    {
+        get => _isNotificationAccentMaskVisible;
+        private set => SetAndRaise(IsNotificationAccentMaskVisibleProperty, ref _isNotificationAccentMaskVisible, value);
+    }
+
+    public static readonly DirectProperty<MainWindowLine, bool> IsNotificationAccentMaskRevealingProperty =
+        AvaloniaProperty.RegisterDirect<MainWindowLine, bool>(nameof(IsNotificationAccentMaskRevealing),
+            o => o.IsNotificationAccentMaskRevealing, (o, v) => o.IsNotificationAccentMaskRevealing = v);
+
+    private bool _isNotificationAccentMaskRevealing;
+
+    public bool IsNotificationAccentMaskRevealing
+    {
+        get => _isNotificationAccentMaskRevealing;
+        private set => SetAndRaise(IsNotificationAccentMaskRevealingProperty, ref _isNotificationAccentMaskRevealing, value);
+    }
+
     public static readonly DirectProperty<MainWindowLine, NotificationContent?> OverlayContentProperty = AvaloniaProperty.RegisterDirect<MainWindowLine, NotificationContent?>(
         nameof(OverlayContent), o => o.OverlayContent, (o, v) => o.OverlayContent = v);
 
@@ -251,6 +323,8 @@ public class MainWindowLine : ContentControl, INotificationConsumer
 
     private bool _isOverlayOpen = false;
     private bool _isUnloading = false;
+    private CancellationTokenSource? _notificationAnimationCancellation;
+    private int _notificationAnimationVersion;
     
     private DateTime _firstProcessNotificationsTime = DateTime.MinValue;
 
@@ -466,6 +540,10 @@ public class MainWindowLine : ContentControl, INotificationConsumer
             ticket.Cancel();
             Logger.LogTrace("Cancelled ticket id={}, {}", ticket.GetHashCode(), ticket.Request);
         }
+        _notificationAnimationCancellation?.Cancel();
+        _notificationAnimationCancellation?.Dispose();
+        _notificationAnimationCancellation = null;
+        ResetNotificationMaskState();
         _notificationQueue.Clear();
         _notificationPlayingTickets.Clear();
     }
@@ -616,6 +694,145 @@ public class MainWindowLine : ContentControl, INotificationConsumer
         BackgroundWidth = e.NewSize.Width;
     }
 
+    private void ResetNotificationMaskState()
+    {
+        _notificationAnimationVersion++;
+        PseudoClasses.Set(":mask-anim", false);
+        PseudoClasses.Set(":mask-covered", false);
+        PseudoClasses.Set(":mask-in", false);
+        PseudoClasses.Set(":mask-out", false);
+        IsNotificationAccentMaskVisible = false;
+        IsNotificationAccentMaskRevealing = false;
+        NotificationAccentMaskProgress = 0;
+        IsNotificationMaskVisible = false;
+        IsNotificationMaskRevealing = false;
+        NotificationMaskProgress = 0;
+    }
+
+    private async Task AnimateProgressAsync(Action<double> setProgress, int duration, int version,
+        CancellationToken cancellationToken)
+    {
+        if (IThemeService.AnimationLevel < 1)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ThrowIfNotificationAnimationInvalid(version);
+            setProgress(1);
+            return;
+        }
+
+        setProgress(0);
+        var start = DateTime.UtcNow;
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ThrowIfNotificationAnimationInvalid(version);
+            var linearProgress = Math.Clamp((DateTime.UtcNow - start).TotalMilliseconds / duration, 0, 1);
+            var progress = linearProgress * linearProgress * (3 - 2 * linearProgress);
+            setProgress(progress);
+            if (linearProgress >= 1)
+            {
+                return;
+            }
+
+            await Task.Delay(8, cancellationToken);
+        }
+    }
+
+    private void ThrowIfNotificationAnimationInvalid(int version)
+    {
+        if (version != _notificationAnimationVersion || _isUnloading)
+        {
+            throw new OperationCanceledException();
+        }
+    }
+
+    private async Task<Task> CoverNotificationMaskAsync(CancellationToken cancellationToken)
+    {
+        var version = ++_notificationAnimationVersion;
+        IsNotificationAccentMaskVisible = false;
+        IsNotificationAccentMaskRevealing = false;
+        NotificationAccentMaskProgress = 0;
+        IsNotificationMaskVisible = true;
+        IsNotificationMaskRevealing = false;
+        PseudoClasses.Set(":mask-anim", true);
+        PseudoClasses.Set(":mask-in", false);
+        PseudoClasses.Set(":mask-out", false);
+        PseudoClasses.Set(":mask-covered", false);
+
+        var whiteDuration = IThemeService.AnimationLevel >= 2 ? 360 : 420;
+        var accentDuration = IThemeService.AnimationLevel >= 2 ? 520 : 600;
+        var accentDelay = IThemeService.AnimationLevel < 1 ? 0 : (int)(whiteDuration * 2 / 3d);
+        var accentTask = ShowNotificationAccentMaskAsync(
+            accentDelay,
+            accentDuration,
+            version,
+            cancellationToken);
+
+        await AnimateProgressAsync(progress => NotificationMaskProgress = progress, whiteDuration, version,
+            cancellationToken);
+        ThrowIfNotificationAnimationInvalid(version);
+        PseudoClasses.Set(":mask-covered", true);
+        return accentTask;
+    }
+
+    private async Task ShowNotificationAccentMaskAsync(
+        int delay,
+        int duration,
+        int version,
+        CancellationToken cancellationToken)
+    {
+        if (delay > 0)
+        {
+            await Task.Delay(delay, cancellationToken);
+        }
+
+        ThrowIfNotificationAnimationInvalid(version);
+        IsNotificationAccentMaskRevealing = false;
+        IsNotificationAccentMaskVisible = true;
+        await AnimateProgressAsync(
+            progress => NotificationAccentMaskProgress = progress,
+            duration,
+            version,
+            cancellationToken);
+        ThrowIfNotificationAnimationInvalid(version);
+    }
+
+    private async Task RevealNotificationMaskAsync(CancellationToken cancellationToken)
+    {
+        var version = ++_notificationAnimationVersion;
+        PseudoClasses.Set(":mask-covered", false);
+        IsNotificationMaskVisible = true;
+        IsNotificationMaskRevealing = false;
+        IsNotificationAccentMaskVisible = true;
+        IsNotificationAccentMaskRevealing = true;
+        PseudoClasses.Set(":mask-anim", true);
+        PseudoClasses.Set(":mask-in", false);
+        PseudoClasses.Set(":mask-out", false);
+
+        var accentDuration = IThemeService.AnimationLevel >= 2 ? 520 : 600;
+        var whiteDuration = IThemeService.AnimationLevel >= 2 ? 520 : 600;
+        var accentTask = AnimateProgressAsync(progress => NotificationAccentMaskProgress = progress, accentDuration, version, cancellationToken);
+        if (IThemeService.AnimationLevel >= 1)
+        {
+            await Task.Delay(260, cancellationToken);
+        }
+        ThrowIfNotificationAnimationInvalid(version);
+
+        IsNotificationMaskRevealing = true;
+        var whiteTask = AnimateProgressAsync(progress => NotificationMaskProgress = progress, whiteDuration, version, cancellationToken);
+        await Task.WhenAll(accentTask, whiteTask);
+        ThrowIfNotificationAnimationInvalid(version);
+
+        IsNotificationAccentMaskVisible = false;
+        IsNotificationAccentMaskRevealing = false;
+        NotificationAccentMaskProgress = 0;
+        IsNotificationMaskVisible = false;
+        IsNotificationMaskRevealing = false;
+        NotificationMaskProgress = 0;
+        PseudoClasses.Set(":mask-anim", false);
+        PseudoClasses.Set(":mask-out", false);
+    }
+
     private bool GetMouseStatusByPos(Point ptr)
     {
         if (GridWrapper == null || !GridWrapper.IsAttachedToVisualTree())
@@ -718,15 +935,20 @@ public class MainWindowLine : ContentControl, INotificationConsumer
             var cancellationToken = request.CancellationTokenSource.Token;
 
             PreProcessNotificationContent(mask);
-            
+
             try
             {
                 if (request.MaskContent.Duration > TimeSpan.Zero && !cancellationToken.IsCancellationRequested)
                 {
+                    _notificationAnimationCancellation?.Cancel();
+                    _notificationAnimationCancellation?.Dispose();
+                    _notificationAnimationCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    var animationToken = _notificationAnimationCancellation.Token;
                     PseudoClasses.Set(":mask-anim", false);
                     PseudoClasses.Set(":overlay-out", false);
                     PseudoClasses.Set(":mask-in", false);
                     PseudoClasses.Set(":mask-out", false);
+                    PseudoClasses.Set(":mask-covered", false);
                     notificationsShowed = true;
                     MaskContent = request.MaskContent;  // 加载 Mask 元素
                     if (settings.IsNotificationTopmostEnabled && SettingsService.Settings.AllowNotificationTopmost)
@@ -738,9 +960,23 @@ public class MainWindowLine : ContentControl, INotificationConsumer
                         MainWindow.ReleaseTopmostLock(TopmostLock);
                     }
                     
-                    PseudoClasses.Set(":mask-anim", true);
-                    PseudoClasses.Set(":mask-in", true);
                     PseudoClasses.Set(":overlay-anim", false);
+                    var accentMaskTask = await CoverNotificationMaskAsync(animationToken);
+
+                    if (overlay is null || cancellationToken.IsCancellationRequested || overlay.Duration <= TimeSpan.Zero)
+                    {
+                        PseudoClasses.Set(":overlay-anim", true);
+                        PseudoClasses.Set(":overlay-in", false);
+                        PseudoClasses.Set(":overlay-out", true);
+                    }
+                    else
+                    {
+                        PreProcessNotificationContent(overlay);
+                        OverlayContent = overlay;
+                        PseudoClasses.Set(":overlay-anim", false);
+                        PseudoClasses.Set(":overlay-out", false);
+                        PseudoClasses.Set(":overlay-in", true);
+                    }
 
                     // 播放提醒特效
                     if (settings.IsNotificationEffectEnabled && SettingsService.Settings.AllowNotificationEffect &&
@@ -750,28 +986,17 @@ public class MainWindowLine : ContentControl, INotificationConsumer
                         TopmostEffectWindow.PlayEffect(new RippleEffect(center, MaskContent.Color));
                     }
 
-                    await ticket.ProcessMask();
-                    if (overlay is null || cancellationToken.IsCancellationRequested || overlay.Duration <= TimeSpan.Zero)
+                    var maskTask = ticket.ProcessMask();
+                    await Task.WhenAll(accentMaskTask, maskTask);
+                    await RevealNotificationMaskAsync(animationToken);
+
+                    if (overlay is not null && !cancellationToken.IsCancellationRequested && overlay.Duration > TimeSpan.Zero)
                     {
-                        PseudoClasses.Set(":overlay-anim", true);
-                        PseudoClasses.Set(":mask-in", false);
-                        PseudoClasses.Set(":mask-out", true);
-                        PseudoClasses.Set(":overlay-in", false);
-                        PseudoClasses.Set(":overlay-out", true);
-                    }
-                    else
-                    {
-                        PreProcessNotificationContent(overlay);
-                        OverlayContent = overlay;
-                        PseudoClasses.Set(":mask-out", true);
-                        PseudoClasses.Set(":mask-in", false);
-                        PseudoClasses.Set(":overlay-out", false);
-                        PseudoClasses.Set(":overlay-in", true);
                         await ticket.ProcessOverlay();
                     }
                 }
             }
-            catch (TaskCanceledException)
+            catch (OperationCanceledException)
             {
                 Logger.LogTrace("CANCELLED! tid={ticketId}, {}", ticket.GetHashCode(), request);
             }
@@ -791,6 +1016,8 @@ public class MainWindowLine : ContentControl, INotificationConsumer
             }
             
             _notificationPlayingTickets.Remove(ticket);
+            _notificationAnimationCancellation?.Dispose();
+            _notificationAnimationCancellation = null;
             var notifications = NotificationHostService.PullNotificationRequests();
             foreach (var newRequest in notifications)
             {
@@ -801,6 +1028,7 @@ public class MainWindowLine : ContentControl, INotificationConsumer
 
         OverlayContent = null;
         MaskContent = null;
+        ResetNotificationMaskState();
         _isOverlayOpen = false;
         if (stopNotificationSoundCts?.IsCancellationRequested == false)
         {

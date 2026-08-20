@@ -49,6 +49,12 @@ public class ComponentsSettingsPageDropHandler(ComponentsSettingsViewModel viewM
     
     public override void Enter(object? sender, DragEventArgs e, object? sourceContext, object? targetContext)
     {
+        if (ViewModel.ComponentsService.IsManagementMode)
+        {
+            e.DragEffects = DragDropEffects.None;
+            return;
+        }
+
         e.DragEffects = sourceContext switch
         {
             ComponentInfo => DragDropEffects.Copy,
@@ -60,7 +66,8 @@ public class ComponentsSettingsPageDropHandler(ComponentsSettingsViewModel viewM
 
     public override void Drop(object? sender, DragEventArgs e, object? sourceContext, object? targetContext)
     {
-        if (targetContext is not ObservableCollection<ComponentSettings> components ||
+        if (ViewModel.ComponentsService.IsManagementMode ||
+            targetContext is not ObservableCollection<ComponentSettings> components ||
             sender is not ListBox listBox)
         {
             return;
@@ -107,6 +114,11 @@ public class ComponentsSettingsPageDropHandler(ComponentsSettingsViewModel viewM
     
     public override bool Validate(object? sender, DragEventArgs e, object? sourceContext, object? targetContext, object? state)
     {
+        if (ViewModel.ComponentsService.IsManagementMode)
+        {
+            return false;
+        }
+
         if (sourceContext is not ComponentInfo && sourceContext is not ComponentSettings)
             return false;
         if (sourceContext is ComponentSettings settings1 && targetContext is ObservableCollection<ComponentSettings> components

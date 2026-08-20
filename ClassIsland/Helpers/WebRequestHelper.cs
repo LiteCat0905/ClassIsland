@@ -29,6 +29,8 @@ public class WebRequestHelper(Uri? baseUri = null, bool phainon = false)
         BaseAddress = baseUri
     };
 
+    public Uri? BaseAddress => HttpClient.BaseAddress;
+
     private const int MaxRetries = 7;
 
     public static WebRequestHelper Default { get; } = new();
